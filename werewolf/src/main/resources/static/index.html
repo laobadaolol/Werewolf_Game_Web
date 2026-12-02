@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Test Ma Sói WebSocket</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 600px; margin: 30px auto; }
+        #chatBox { border: 1px solid #ccc; height: 250px; overflow-y: scroll; padding: 10px; margin: 15px 0; background: #f9f9f9; }
+        .sys { color: green; font-style: italic; }
+        input, button { padding: 8px; margin: 4px 0; }
+    </style>
+</head>
+<body>
+    <h2>Test Lobby & Chat Ma Sói</h2>
+    
+    <div>
+        <input type="text" id="username" placeholder="Nhập tên của bạn (VD: Player1)">
+        <button onclick="createRoom()">Tạo Phòng Mới</button>
+    </div>
+    <div>
+        <input type="text" id="roomIdInput" placeholder="Nhập mã phòng (4 số)">
+        <button onclick="joinRoom()">Vào Phòng</button>
+    </div>
+
+    <h3 id="roomStatus">Trạng thái: Chưa vào phòng</h3>
+
+    <div id="chatBox"></div>
+
+    <div>
+        <input type="text" id="msgInput" placeholder="Nhập tin nhắn..." style="width: 75%;" onkeypress="if(event.key==='Enter') sendMessage()">
+        <button onclick="sendMessage()">Gửi</button>
+    </div>
+
+    <script>
+        let stompClient = null;
+        let currentRoomId = null;
+        let currentUsername = null;
+
+        async function createRoom() {
+            currentUsername = document.getElementById('username').value.trim();
+            if (!currentUsername) return alert("Vui lòng nhập tên!");
+
+            const res = await fetch('/api/lobby/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: currentUsername })
+            });
+            const room = await res.json();
+            connectWebSocket(room.roomId);
+        }
+
+        async function joinRoom() {
+            currentUsername = document.getElementById('username').value.trim();
+            const roomId = document.getElementById('roomIdInput').value.trim();
+            if (!currentUsername || !roomId) return alert("Nhập đủ tên và mã phòng!");
+
+            const res = await fetch('/api/lobby/join', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: currentUsername, roomId: roomId })
+            });
+            if (!res.ok) return alert(await res.text());
+            
+            const room = await res.json();
+            connectWebSocket(room.roomId);
+        }
+
+        function connectWebSocket(roomId) {
+            currentRoomId = roomId;
+            document.getElementById('roomStatus').innerText = `Đang ở phòng: ${roomId} (Bạn là: ${currentUsername})`;
+
+            const socket = new SockJS('/ws-werewolf');
+            stompClient = Stomp.over(socket);
+            stompClient.connect({}, function () {
+                appendMessage("Đã kết nối WebSocket thành công!", true);
+                // Lắng nghe kênh chat tổng của phòng
+                stompClient.subscribe('/topic/room/' + roomId + '/public', function (payload) {
+                    const msg = JSON.parse(payload.body);
+                    if (msg.type === 'JOIN') {
+                        appendMessage(msg.content, true);
+                    } else {
+                        appendMessage(`${msg.sender}: ${msg.content}`, false);
+                    }
+                });
+            });
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('msgInput');
+            if (!stompClient || !input.value.trim()) return;
+
+            stompClient.send("/app/chat/" + currentRoomId, {}, JSON.stringify({
+                sender: currentUsername,
+                content: input.value.trim(),
+                channel: "PUBLIC"
+            }));
+            input.value = '';
+        }
+
+        function appendMessage(text, isSystem) {
+            const box = document.getElementById('chatBox');
+            const p = document.createElement('p');
+            p.innerText = text;
+            if (isSystem) p.className = 'sys';
+            box.appendChild(p);
+            box.scrollTop = box.scrollHeight;
+        }
+    </script>
+</body>
+</html>
