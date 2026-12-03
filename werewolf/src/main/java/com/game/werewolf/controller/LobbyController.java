@@ -28,8 +28,12 @@ public class LobbyController {
         }
 
         GameRoom room = roomManager.createRoom(request.getUsername());
-        // Thêm chủ phòng vào danh sách người chơi
-        room.addPlayer(new Player(request.getUsername(), null));
+        // Khởi tạo chủ phòng bằng Player.builder() và thêm trực tiếp vào Map players
+        Player host = Player.builder()
+                .username(request.getUsername())
+                .alive(true)
+                .build();
+        room.getPlayers().put(request.getUsername(), host);
 
         return ResponseEntity.ok(room);
     }
@@ -37,8 +41,11 @@ public class LobbyController {
     // 2. API Tham gia phòng có sẵn
     @PostMapping("/join")
     public ResponseEntity<?> joinRoom(@RequestBody RoomRequest request) {
-        GameRoom room = roomManager.getRoom(request.getRoomId());
+        if (request.getUsername() == null || request.getUsername().isBlank()) {
+            return ResponseEntity.badRequest().body("Tên người chơi không được để trống");
+        }
 
+        GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) {
             return ResponseEntity.badRequest().body("Mã phòng không tồn tại!");
         }
@@ -47,7 +54,11 @@ public class LobbyController {
         }
 
         // Thêm người chơi mới nếu chưa có trong phòng
-        room.getPlayers().putIfAbsent(request.getUsername(), new Player(request.getUsername(), null));
+        Player newPlayer = Player.builder()
+                .username(request.getUsername())
+                .alive(true)
+                .build();
+        room.getPlayers().putIfAbsent(request.getUsername(), newPlayer);
 
         // Bắn thông báo real-time cho cả phòng biết có người mới vào
         ChatMessage joinNotice = new ChatMessage(
@@ -63,11 +74,11 @@ public class LobbyController {
 
     // 3. API Lấy thông tin hiện tại của phòng
     @GetMapping("/{roomId}")
-    public ResponseEntity<?> getRoomInfo(@PathVariable String roomId) {
-        GameRoom room = roomManager.getRoom(roomId);
-        if (room == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(room);
+    public ResponseEntity<?> getRoomInfo(@PathVariable("roomId") String roomId) {
+    GameRoom room = roomManager.getRoom(roomId);
+    if (room == null) {
+        return ResponseEntity.notFound().build();
     }
+    return ResponseEntity.ok(room);
+}
 }

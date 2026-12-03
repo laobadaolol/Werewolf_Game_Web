@@ -1,17 +1,20 @@
 package com.game.werewolf.model;
 
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 @Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class Player {
     private String username;
-    private String sessionId; // ID kết nối WebSocket để gửi tin riêng
     private RoleType role;
-    private boolean isAlive = true;
-    private String currentActionTarget = null;
 
-    public Player(String username, String sessionId) {
-        this.username = username;
-        this.sessionId = sessionId;
-    }
+    @Builder.Default
+    private boolean alive = true;
+
+    private String currentActionTarget;
 }

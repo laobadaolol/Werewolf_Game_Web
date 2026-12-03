@@ -2,111 +2,274 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <title>Test Ma Sói WebSocket</title>
+    <title>Ma Sói Multiplayer - Test Engine</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
     <style>
-        body { font-family: Arial, sans-serif; max-width: 600px; margin: 30px auto; }
-        #chatBox { border: 1px solid #ccc; height: 250px; overflow-y: scroll; padding: 10px; margin: 15px 0; background: #f9f9f9; }
-        .sys { color: green; font-style: italic; }
-        input, button { padding: 8px; margin: 4px 0; }
+        body { font-family: Arial, sans-serif; max-width: 850px; margin: 20px auto; background: #1e1e2f; color: #f0f0f0; }
+        .card { background: #2a2a40; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        .row { display: flex; gap: 15px; }
+        .col-left { flex: 1; }
+        .col-right { flex: 2; }
+        input, select, button { padding: 8px 12px; border-radius: 4px; border: none; margin: 3px 0; }
+        button { cursor: pointer; background: #4e73df; color: white; font-weight: bold; }
+        button:hover { background: #375a7f; }
+        button.btn-start { background: #1cc88a; }
+        button.btn-action { background: #e74a3b; padding: 4px 8px; font-size: 12px; margin-left: 8px; }
+        #logBox { height: 320px; overflow-y: auto; background: #141422; padding: 10px; border-radius: 6px; font-size: 14px; }
+        .log-sys { color: #f6c23e; font-weight: bold; }
+        .log-priv { color: #36b9cc; font-weight: bold; }
+        .log-wolf { color: #e74a3b; }
+        .player-item { padding: 6px 0; border-bottom: 1px solid #3a3a55; display: flex; justify-content: space-between; align-items: center; }
+        .dead { text-decoration: line-through; color: #888; }
+        .badge { padding: 2px 6px; border-radius: 4px; font-size: 12px; background: #444; }
     </style>
 </head>
 <body>
-    <h2>Test Lobby & Chat Ma Sói</h2>
-    
+
+<div class="card">
+    <input type="text" id="username" placeholder="Tên người chơi (VD: P1)">
+    <button onclick="createRoom()">Tạo Phòng</button>
+    <input type="text" id="roomIdInput" placeholder="Mã phòng (4 số)" style="width: 120px;">
+    <button onclick="joinRoom()">Vào Phòng</button>
+    <button class="btn-start" onclick="startGame()">Bắt Đầu Game (Chủ phòng)</button>
+</div>
+
+<div class="card" style="display: flex; justify-content: space-between; align-items: center;">
     <div>
-        <input type="text" id="username" placeholder="Nhập tên của bạn (VD: Player1)">
-        <button onclick="createRoom()">Tạo Phòng Mới</button>
+        <strong>Phòng:</strong> <span id="lblRoom">Chưa vào</span> |
+        <strong>Pha:</strong> <span id="lblPhase">WAITING</span> (Ngày <span id="lblDay">0</span>)
     </div>
     <div>
-        <input type="text" id="roomIdInput" placeholder="Nhập mã phòng (4 số)">
-        <button onclick="joinRoom()">Vào Phòng</button>
+        <strong>Thời gian:</strong> <span id="lblTimer" style="color:#f6c23e; font-size:18px;">0</span>s |
+        <strong>Vai trò:</strong> <span id="lblRole" style="color:#1cc88a;">Ẩn</span>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-left card">
+        <h4 style="margin-top:0;">Danh sách người chơi</h4>
+        <div id="playerList"></div>
     </div>
 
-    <h3 id="roomStatus">Trạng thái: Chưa vào phòng</h3>
-
-    <div id="chatBox"></div>
-
-    <div>
-        <input type="text" id="msgInput" placeholder="Nhập tin nhắn..." style="width: 75%;" onkeypress="if(event.key==='Enter') sendMessage()">
-        <button onclick="sendMessage()">Gửi</button>
+    <div class="col-right card">
+        <div id="logBox"></div>
+        <div style="display: flex; gap: 5px; margin-top: 10px;">
+            <select id="chatChannel">
+                <option value="PUBLIC">Chat Tổng</option>
+                <option value="WOLF">Kênh Sói (Đêm)</option>
+            </select>
+            <input type="text" id="msgInput" placeholder="Nhập tin nhắn..." style="flex: 1;" onkeypress="if(event.key==='Enter') sendMessage()">
+            <button onclick="sendMessage()">Gửi</button>
+        </div>
     </div>
+</div>
 
-    <script>
-        let stompClient = null;
-        let currentRoomId = null;
-        let currentUsername = null;
+<script>
+    let stompClient = null;
+    let currentRoomId = null;
+    let currentUsername = null;
+    let myRole = null;
+    let myAlive = true;
+    let currentPhase = 'WAITING';
+    let currentPlayers = [];
+    let timerInterval = null;
 
-        async function createRoom() {
-            currentUsername = document.getElementById('username').value.trim();
-            if (!currentUsername) return alert("Vui lòng nhập tên!");
+    async function createRoom() {
+        currentUsername = document.getElementById('username').value.trim();
+        if (!currentUsername) return alert("Vui lòng nhập tên!");
 
-            const res = await fetch('/api/lobby/create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: currentUsername })
+        const res = await fetch('/api/lobby/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: currentUsername })
+        });
+        const room = await res.json();
+        initRoomState(room);
+    }
+
+    async function joinRoom() {
+        currentUsername = document.getElementById('username').value.trim();
+        const roomId = document.getElementById('roomIdInput').value.trim();
+        if (!currentUsername || !roomId) return alert("Nhập đủ tên và mã phòng!");
+
+        const res = await fetch('/api/lobby/join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: currentUsername, roomId: roomId })
+        });
+        if (!res.ok) return alert(await res.text());
+
+        const room = await res.json();
+        initRoomState(room);
+    }
+
+    async function startGame() {
+        if (!currentRoomId) return alert("Bạn chưa vào phòng!");
+        const res = await fetch(`/api/game/${currentRoomId}/start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: currentUsername })
+        });
+        if (!res.ok) alert(await res.text());
+    }
+
+    function initRoomState(room) {
+        currentRoomId = room.roomId;
+        document.getElementById('lblRoom').innerText = `${room.roomId} (${currentUsername})`;
+        currentPlayers = Object.values(room.players);
+        renderPlayers();
+        connectWebSocket(room.roomId);
+    }
+
+    function connectWebSocket(roomId) {
+        if (stompClient) stompClient.disconnect();
+        const socket = new SockJS('/ws-werewolf');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null; // Tắt log rối trong F12 Console
+
+        stompClient.connect({}, function () {
+            appendLog("Kết nối máy chủ thành công!", "log-sys");
+
+            // 1. Kênh chat tổng & thông báo vào phòng
+            stompClient.subscribe(`/topic/room/${roomId}/public`, async function (payload) {
+                const msg = JSON.parse(payload.body);
+                if (msg.type === 'JOIN') {
+                    appendLog(msg.content, "log-sys");
+                    const res = await fetch(`/api/lobby/${roomId}`);
+                    const room = await res.json();
+                    currentPlayers = Object.values(room.players);
+                    renderPlayers();
+                } else {
+                    appendLog(`${msg.sender}: ${msg.content}`, "");
+                }
             });
-            const room = await res.json();
-            connectWebSocket(room.roomId);
-        }
 
-        async function joinRoom() {
-            currentUsername = document.getElementById('username').value.trim();
-            const roomId = document.getElementById('roomIdInput').value.trim();
-            if (!currentUsername || !roomId) return alert("Nhập đủ tên và mã phòng!");
-
-            const res = await fetch('/api/lobby/join', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: currentUsername, roomId: roomId })
+            // 2. Kênh chat riêng của bầy Sói
+            stompClient.subscribe(`/topic/room/${roomId}/wolf`, function (payload) {
+                const msg = JSON.parse(payload.body);
+                appendLog(`[Kênh Sói] ${msg.sender}: ${msg.content}`, "log-wolf");
             });
-            if (!res.ok) return alert(await res.text());
-            
-            const room = await res.json();
-            connectWebSocket(room.roomId);
-        }
 
-        function connectWebSocket(roomId) {
-            currentRoomId = roomId;
-            document.getElementById('roomStatus').innerText = `Đang ở phòng: ${roomId} (Bạn là: ${currentUsername})`;
+            // 3. Kênh sự kiện chung của Game Engine
+            stompClient.subscribe(`/topic/room/${roomId}/game`, function (payload) {
+                const ev = JSON.parse(payload.body);
+                if (ev.message) appendLog(ev.message, "log-sys");
+                if (ev.phase) {
+                    currentPhase = ev.phase;
+                    document.getElementById('lblPhase').innerText = ev.phase;
+                }
+                if (ev.dayCount !== undefined) document.getElementById('lblDay').innerText = ev.dayCount;
+                if (ev.durationSeconds) startCountdown(ev.durationSeconds);
+                if (ev.players) {
+                    currentPlayers = ev.players;
+                    const me = currentPlayers.find(p => p.username === currentUsername);
+                    if (me) myAlive = me.alive;
+                    renderPlayers(ev.revealedRoles);
+                }
+            });
 
-            const socket = new SockJS('/ws-werewolf');
-            stompClient = Stomp.over(socket);
-            stompClient.connect({}, function () {
-                appendMessage("Đã kết nối WebSocket thành công!", true);
-                // Lắng nghe kênh chat tổng của phòng
-                stompClient.subscribe('/topic/room/' + roomId + '/public', function (payload) {
-                    const msg = JSON.parse(payload.body);
-                    if (msg.type === 'JOIN') {
-                        appendMessage(msg.content, true);
-                    } else {
-                        appendMessage(`${msg.sender}: ${msg.content}`, false);
+            // 4. Kênh bí mật cá nhân (Vai trò, kết quả Tiên Tri)
+            stompClient.subscribe(`/topic/room/${roomId}/private/${currentUsername}`, function (payload) {
+                const ev = JSON.parse(payload.body);
+                appendLog(`[BÍ MẬT] ${ev.message}`, "log-priv");
+                if (ev.type === 'ROLE_ASSIGNED') {
+                    const parts = ev.message.split(": ");
+                    myRole = parts[parts.length - 1].trim();
+                    document.getElementById('lblRole').innerText = myRole;
+                }
+            });
+        });
+    }
+
+    function renderPlayers(revealedRoles = null) {
+        const container = document.getElementById('playerList');
+        container.innerHTML = '';
+
+        currentPlayers.forEach(p => {
+            const div = document.createElement('div');
+            div.className = 'player-item';
+
+            const nameSpan = document.createElement('span');
+            if (!p.alive) nameSpan.className = 'dead';
+            let label = `${p.username} ${p.username === currentUsername ? '(Bạn)' : ''}`;
+            if (revealedRoles && revealedRoles[p.username]) {
+                label += ` - [${revealedRoles[p.username]}]`;
+            }
+            nameSpan.innerText = label;
+
+            const rightBox = document.createElement('div');
+            const statusBadge = document.createElement('span');
+            statusBadge.className = 'badge';
+            statusBadge.innerText = p.alive ? 'Sống' : 'Chết';
+            rightBox.appendChild(statusBadge);
+
+            // Hiển thị nút hành động nếu bản thân còn sống và mục tiêu còn sống
+            if (myAlive && p.alive) {
+                if (currentPhase === 'NIGHT_ACTION' && myRole && myRole !== 'VILLAGER') {
+                    // Sói không cắn Sói; Tiên tri & Bảo vệ không chọn chính mình nếu muốn, ở đây cho phép Bảo vệ tự cứu
+                    if (!(myRole === 'WOLF' && p.username === currentUsername)) {
+                        const btn = document.createElement('button');
+                        btn.className = 'btn-action';
+                        btn.innerText = myRole === 'WOLF' ? 'Cắn' : (myRole === 'SEER' ? 'Soi' : 'Bảo vệ');
+                        btn.onclick = () => sendAction(p.username);
+                        rightBox.appendChild(btn);
                     }
-                });
-            });
-        }
+                } else if (currentPhase === 'DAY_VOTING' && p.username !== currentUsername) {
+                    const btn = document.createElement('button');
+                    btn.className = 'btn-action';
+                    btn.innerText = 'Vote';
+                    btn.onclick = () => sendAction(p.username);
+                    rightBox.appendChild(btn);
+                }
+            }
 
-        function sendMessage() {
-            const input = document.getElementById('msgInput');
-            if (!stompClient || !input.value.trim()) return;
+            div.appendChild(nameSpan);
+            div.appendChild(rightBox);
+            container.appendChild(div);
+        });
+    }
 
-            stompClient.send("/app/chat/" + currentRoomId, {}, JSON.stringify({
-                sender: currentUsername,
-                content: input.value.trim(),
-                channel: "PUBLIC"
-            }));
-            input.value = '';
-        }
+    function sendAction(targetUsername) {
+        stompClient.send(`/app/game/${currentRoomId}/action`, {}, JSON.stringify({
+            username: currentUsername,
+            targetUsername: targetUsername
+        }));
+    }
 
-        function appendMessage(text, isSystem) {
-            const box = document.getElementById('chatBox');
-            const p = document.createElement('p');
-            p.innerText = text;
-            if (isSystem) p.className = 'sys';
-            box.appendChild(p);
-            box.scrollTop = box.scrollHeight;
-        }
-    </script>
+    function sendMessage() {
+        const input = document.getElementById('msgInput');
+        const channel = document.getElementById('chatChannel').value;
+        if (!stompClient || !input.value.trim()) return;
+
+        stompClient.send(`/app/chat/${currentRoomId}`, {}, JSON.stringify({
+            sender: currentUsername,
+            content: input.value.trim(),
+            channel: channel
+        }));
+        input.value = '';
+    }
+
+    function startCountdown(seconds) {
+        clearInterval(timerInterval);
+        let remaining = seconds;
+        document.getElementById('lblTimer').innerText = remaining;
+        timerInterval = setInterval(() => {
+            remaining--;
+            document.getElementById('lblTimer').innerText = Math.max(0, remaining);
+            if (remaining <= 0) clearInterval(timerInterval);
+        }, 1000);
+    }
+
+    function appendLog(text, className) {
+        const box = document.getElementById('logBox');
+        const p = document.createElement('p');
+        p.style.margin = '4px 0';
+        if (className) p.className = className;
+        p.innerText = text;
+        box.appendChild(p);
+        box.scrollTop = box.scrollHeight;
+    }
+</script>
 </body>
 </html>

@@ -21,7 +21,7 @@ public class ChatController {
     private final SimpMessagingTemplate messagingTemplate;
 
     @MessageMapping("/chat/{roomId}")
-    public void handleChat(@DestinationVariable String roomId, @Payload ChatMessage message) {
+    public void sendMessage(@DestinationVariable("roomId") String roomId, @Payload ChatMessage message) {
         GameRoom room = roomManager.getRoom(roomId);
         if (room == null) return;
 
